@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>ASCII лилия Stargazer</title>
+<meta name="claude:search" content="Анимация раскрытия лилии Stargazer, нарисованная символами ASCII на чёрном фоне на весь экран, на компьютере и телефоне. Три трёхмерных цветка на одном стебле, повёрнутые в разные стороны, один раз распускаются из бутонов; главный цветок показан крупным планом, остальные уходят за края кадра, потом цветы медленно поворачиваются вокруг своей оси, а камера плавно покачивается; вокруг цветов светится ореол из символов и мерцают искры. Похоже на вращающийся бублик donut.c и вирусные ролики с ASCII-цветами.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;overflow:hidden;overscroll-behavior:none}
+#stage{position:fixed;inset:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" aria-label="ASCII-анимация: лилия Stargazer распускается"></canvas></div>
+<script>
+{
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const RAMP = '.,-~:;=!*#$@';
+const CELLS = 42000;                   // character budget for the whole screen
+let W, H, cw, ch, C, R, ox, oy, F = 1, fs, PORT = 0, quality = 1, DENS = 1;
+let zb, lb, cr, cg, cb;
+let gR, gG, gB, gT, sA, sZ;            // ASCII glow field, sparkle field
+/* fast text: every glyph is rasterised once into an alpha mask; each frame the glyph pixels are written straight
+   into one pixel buffer (colour x mask) and put on screen in a single call. No fillText / drawImage per character. */
+const atl = document.createElement('canvas'), actx = atl.getContext('2d', { willReadFrequently: true });
+const bl = document.createElement('canvas'), bctx = bl.getContext('2d');          // soft bloom, C x R
+let sImg, s32, bImg, b32, GO, GA, GS, gw, gh, colX, rowY;
+const GLYPHS = RAMP + '.,:;+*' + '*+·';                                         // flower, halo, sparkles
+
+function resize() {
+  const r = cv.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return;
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = cv.width = Math.round(r.width * d);
+  H = cv.height = Math.round(r.height * d);
+  // glyph size follows screen area: ~42k cells, never smaller than 4.8 css px (stays legible on phones)
+  const small = Math.min(r.width, r.height) < 600;
+  const fsCss = Math.max(small ? 4.8 : 6, Math.sqrt(r.width * r.height / (0.612 * CELLS * quality)));
+  fs = fsCss * d; cw = fs * 0.6; ch = fs * 1.02;
+  C = Math.floor(W / cw); R = Math.floor(H / ch); ox = (W - C * cw) / 2; oy = (H - R * ch) / 2;
+  // portrait screens place the side flowers above and below the main one instead of beside it
+  PORT = clamp((1.25 - W / H) / 0.65);
+  // surface sampling follows the grid: fewer cells across the flower -> fewer points needed
+  DENS = clamp(Math.min(C * 0.6, R) / 125, 0.45, 1.3);
+  const n = C * R;
+  zb = new Float32Array(n); lb = new Float32Array(n);
+  cr = new Uint8Array(n); cg = new Uint8Array(n); cb = new Uint8Array(n);
+  gR = new Float32Array(n); gG = new Float32Array(n); gB = new Float32Array(n); gT = new Float32Array(n);
+  sA = new Float32Array(n); sZ = new Float32Array(n);
+  FRONT.clear(); GEO.clear();
+  // glyph masks: one white glyph per slot (1px padding), read back once as alpha
+  gw = Math.ceil(cw) + 2; gh = Math.ceil(ch) + 2;
+  atl.width = gw * GLYPHS.length; atl.height = gh;
+  actx.font = `700 ${fs.toFixed(2)}px ui-monospace, Consolas, 'Courier New', monospace`;
+  actx.textBaseline = 'top'; actx.fillStyle = '#fff';
+  for (let i = 0; i < GLYPHS.length; i++) actx.fillText(GLYPHS[i], i * gw + 1, 1);
+  const ad = actx.getImageData(0, 0, atl.width, gh).data;
+  // per glyph only its lit pixels: offset in the screen buffer + alpha (0..256); GS[i]..GS[i+1] is glyph i
+  const off = [], alp = []; GS = new Int32Array(GLYPHS.length + 1);
+  for (let i = 0; i < GLYPHS.length; i++) {
+    GS[i] = off.length;
+    for (let y = 0; y < gh; y++)
+      for (let x = 0; x < gw; x++) { const a = ad[(y * atl.width + i * gw + x) * 4 + 3]; if (a > 8) { off.push(y * W + x); alp.push(a + 1); } }
+  }
+  GS[GLYPHS.length] = off.length;
+  GO = Int32Array.from(off); GA = Int32Array.from(alp);
+  sImg = ctx.createImageData(W, H); s32 = new Uint32Array(sImg.data.buffer);
+  bl.width = C; bl.height = R;
+  bImg = bctx.createImageData(C, R); b32 = new Uint32Array(bImg.data.buffer);
+  colX = new Int32Array(C); rowY = new Int32Array(R);
+  for (let x = 0; x < C; x++) colX[x] = Math.max(0, Math.min(W - gw, Math.round(ox + x * cw) - 1));
+  for (let y = 0; y < R; y++) rowY[y] = Math.max(0, Math.min(H - gh, Math.round(oy + y * ch) - 1));
+  frame(true);
+}
+
+/* ---------- math ---------- */
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+const ease5 = t => { t = clamp(t); return t * t * t * (t * (t * 6 - 15) + 10); };
+const sstep = (a, b, x) => ease((x - a) / (b - a));
+function norm(v) { const l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1; v[0] /= l; v[1] /= l; v[2] /= l; return v; }
+function hash(a, b, c) { const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return s - Math.floor(s); }
+
+/* ---------- camera ---------- */
+let eye = [0, 0, 5], fw = [0, 0, -1], rt = [1, 0, 0], up = [0, 1, 0];
+let LIGHT = [0, 1, 0];
+function setCam(az, el, dist, t) {
+  eye = [t[0] + Math.sin(az) * Math.cos(el) * dist, t[1] + Math.sin(el) * dist, t[2] + Math.cos(az) * Math.cos(el) * dist];
+  fw = norm([t[0] - eye[0], t[1] - eye[1], t[2] - eye[2]]);
+  rt = norm([-fw[2], 0, fw[0]]);
+  up = [rt[1] * fw[2] - rt[2] * fw[1], rt[2] * fw[0] - rt[0] * fw[2], rt[0] * fw[1] - rt[1] * fw[0]];
+  // key light rides with the camera: upper-left, in front of the flower
+  LIGHT = norm([-0.55 * rt[0] + 0.75 * up[0] - 0.6 * fw[0], -0.55 * rt[1] + 0.75 * up[1] - 0.6 * fw[1] + 0.25, -0.55 * rt[2] + 0.75 * up[2] - 0.6 * fw[2]]);
+}
+
+/* ---------- raster ---------- */
+/* shade a grid of points: P (nu*nv*3), G guide normal (inner side), colour fn(i,j,front) -> [r,g,b].
+   Each point is projected and depth-tested first: lighting is computed only for points that win their cell. */
+function shadeGrid(P, G, nu, nv, closed, colFn) {
+  applyXF(P, G, nu * nv);
+  const ex = eye[0], ey = eye[1], ez = eye[2];
+  const fx = fw[0], fy = fw[1], fz = fw[2], rx = rt[0], ry = rt[1], rz = rt[2], ux0 = up[0], uy0 = up[1], uz0 = up[2];
+  const Lx = LIGHT[0], Ly = LIGHT[1], Lz = LIGHT[2], hw = W / 2, hh = H / 2;
+  for (let i = 0; i < nu; i++) {
+    const i0 = i > 0 ? i - 1 : 0, i1 = i < nu - 1 ? i + 1 : nu - 1;
+    for (let j = 0; j < nv; j++) {
+      const p = (i * nv + j) * 3;
+      const px = P[p], py = P[p + 1], pz = P[p + 2];
+      // project + depth test
+      const dx = px - ex, dy = py - ey, dz = pz - ez;
+      const cz = dx * fx + dy * fy + dz * fz;
+      if (cz < 0.1) continue;
+      const inv = 1 / cz;
+      const sx = hw + F * (dx * rx + dy * ry + dz * rz) * inv - ox;
+      const sy = hh - F * (dx * ux0 + dy * uy0 + dz * uz0) * inv - oy;
+      if (sx < 0 || sy < 0) continue;
+      const col = (sx / cw) | 0, row = (sy / ch) | 0;
+      if (col >= C || row >= R) continue;
+      const k = row * C + col;
+      if (inv <= zb[k]) continue;
+      // normal from neighbours
+      let j0 = j - 1, j1 = j + 1;
+      if (closed) { if (j0 < 0) j0 += nv; if (j1 >= nv) j1 -= nv; } else { if (j0 < 0) j0 = 0; if (j1 >= nv) j1 = nv - 1; }
+      const a = (i1 * nv + j) * 3, b = (i0 * nv + j) * 3, c = (i * nv + j1) * 3, d = (i * nv + j0) * 3;
+      const ux = P[a] - P[b], uy = P[a + 1] - P[b + 1], uz = P[a + 2] - P[b + 2];
+      const vx = P[c] - P[d], vy = P[c + 1] - P[d + 1], vz = P[c + 2] - P[d + 2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      let l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      if (l < 1e-9) { nx = G[p]; ny = G[p + 1]; nz = G[p + 2]; l = 1; }
+      nx /= l; ny /= l; nz /= l;
+      if (nx * G[p] + ny * G[p + 1] + nz * G[p + 2] < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      const vl = cz > 0 ? Math.sqrt(dx * dx + dy * dy + dz * dz) : 1;
+      const vx2 = -dx / vl, vy2 = -dy / vl, vz2 = -dz / vl;
+      let nv2 = nx * vx2 + ny * vy2 + nz * vz2;
+      const front = nv2 > 0;
+      if (!front) { nx = -nx; ny = -ny; nz = -nz; nv2 = -nv2; }
+      const dl = nx * Lx + ny * Ly + nz * Lz, dif = dl > 0 ? dl : 0;
+      const hx = Lx + vx2, hy = Ly + vy2, hz = Lz + vz2;
+      let sp = (nx * hx + ny * hy + nz * hz) / Math.sqrt(hx * hx + hy * hy + hz * hz);
+      if (sp < 0) sp = 0;
+      sp = sp * sp * sp; sp *= sp; sp *= sp; sp *= sp;                 // ^24 without Math.pow
+      const ri = 1 - nv2, rim = ri * ri * ri * 0.18;
+      let lum = 0.2 + 0.74 * dif + 0.35 * sp + rim; if (lum > 1) lum = 1;
+      const cl = colFn(i, j, front);
+      const kk = 0.28 + 0.85 * lum, s35 = sp * 35;
+      zb[k] = inv; lb[k] = lum;
+      cr[k] = Math.min(255, cl[0] * kk + s35); cg[k] = Math.min(255, cl[1] * kk + s35); cb[k] = Math.min(255, cl[2] * kk + s35);
+    }
+  }
+}
+
+/* geometry cache: parts that no longer change shape (stem, leaves, fully open flowers) are built once,
+   then only moved (applyXF) and lit each frame */
+const GEO = new Map();
+let geoBase = null, geoN = 0;
+const geoKey = () => geoBase === null ? null : geoBase + (geoN++);
+function geoLoad(key, P, G, n) {
+  const e = key && GEO.get(key);
+  if (!e) return false;
+  P.set(e[0]); G.set(e[1]);
+  return true;
+}
+const geoSave = (key, P, G, n) => { if (key) GEO.set(key, [P.slice(0, n * 3), G.slice(0, n * 3)]); };
+
+/* ---------- sheets: petals and leaves ---------- */
+const NU = 164, NV = 62;                 // max samples per sheet (main lily uses the dense grid)
+const SP = new Float32Array(NU * NV * 3), SG = new Float32Array(NU * NV * 3);
+const PU = new Float32Array(NU), PV = new Float32Array(NV);
+
+// o: {bx,by,bz,az,r0,y0,L,W,phi0,k1,k2,wrap,groove,ruffle,shape}
+const GJ = new Float32Array(NV), EJ = new Float32Array(NV);
+function sheet(o, nu, nv, colFn) {
+  for (let j = 0; j < nv; j++) PV[j] = -1 + 2 * j / (nv - 1);
+  for (let i = 0; i < nu; i++) PU[i] = i / (nu - 1);
+  const key = geoKey();
+  if (geoLoad(key, SP, SG)) { shadeGrid(SP, SG, nu, nv, false, colFn); return; }
+  const ca = Math.cos(o.az), sa = Math.sin(o.az);
+  const Rx = ca, Rz = sa, Bx = -sa, Bz = ca;
+  let r = o.r0, y = o.y0;
+  const ds = o.L / (nu - 1), iw = 1 / o.wrap;
+  for (let j = 0; j < nv; j++) { const v = PV[j]; GJ[j] = o.groove * Math.exp(-(v * v) / 0.03); EJ[j] = o.ruffle * sstep(0.55, 1, Math.abs(v)); }
+  for (let i = 0; i < nu; i++) {
+    const u = PU[i];
+    const phi = o.phi0 + o.k1 * u + o.k2 * u * u;
+    const sphi = Math.sin(phi), cphi = Math.cos(phi);
+    const Nx = -cphi * Rx, Ny = sphi, Nz = -cphi * Rz;           // inner normal
+    const w = o.W * o.shape(u), su = sstep(0.15, 0.4, u), ph = u * 42 + o.az * 5;
+    for (let j = 0; j < nv; j++) {
+      const v = PV[j];
+      const a = v * w * iw;
+      const side = o.wrap * Math.sin(a);
+      let lift = o.wrap * (1 - Math.cos(a)) - GJ[j] * w;
+      const e = EJ[j] * su;
+      if (e !== 0) lift += e * Math.sin(ph + v * 2);
+      const p = (i * nv + j) * 3;
+      SP[p] = o.bx + Rx * r + Bx * side + Nx * lift;
+      SP[p + 1] = o.by + y + Ny * lift;
+      SP[p + 2] = o.bz + Rz * r + Bz * side + Nz * lift;
+      SG[p] = Nx; SG[p + 1] = Ny; SG[p + 2] = Nz;
+    }
+    r += sphi * ds; y += cphi * ds;
+  }
+  geoSave(key, SP, SG, nu * nv);
+  shadeGrid(SP, SG, nu, nv, false, colFn);
+}
+
+const petalShape = u => Math.pow(Math.sin(Math.PI * Math.pow(u, 0.72)), 0.85) * (0.35 + 0.65 * Math.min(1, u * 6));
+const leafShape = u => Math.pow(Math.sin(Math.PI * Math.pow(u, 0.6)), 1.1);
+
+function spot(u, v, s) {
+  if (u < 0.09 || u > 0.66 || Math.abs(v) > 0.62) return false;
+  const x = u * 26, y = (v + 1) * 6.5;
+  const gx = Math.floor(x), gy = Math.floor(y);
+  const h = hash(gx, gy, s);
+  if (h > 0.55) return false;
+  const cx = gx + 0.25 + 0.5 * hash(gx, gy, s + 9), cy = gy + 0.25 + 0.5 * hash(gx, gy, s + 17);
+  const rad = 0.22 + 0.22 * hash(gx, gy, s + 3) * (1 - u);
+  return (x - cx) ** 2 * 0.7 + (y - cy) ** 2 < rad * rad;
+}
+
+const CRIMSON = [225, 20, 82], PINK = [255, 96, 158], WHITE = [255, 240, 246], NECTAR = [196, 224, 96], SPOT = [118, 6, 42];
+const BACK = [230, 92, 150], BUDG = [96, 172, 74];
+
+// colour functions write into one shared buffer (no allocations per point: this runs ~80k times a frame)
+const PC = [0, 0, 0];
+// the inner (front) side of a petal never changes over time: its colours, spots included, are computed once per petal
+const FRONT = new Map();
+function frontColors(idx, nu, nv) {
+  const key = idx * 1e6 + nu * 1000 + nv;
+  let fc = FRONT.get(key);
+  if (fc) return fc;
+  fc = new Uint8Array(nu * nv * 3);
+  for (let i = 0; i < nu; i++) {
+    const u = i / (nu - 1);
+    for (let j = 0; j < nv; j++) {
+      const v = -1 + 2 * j / (nv - 1), av = Math.abs(v), p = (i * nv + j) * 3;
+      if (spot(u, v, idx * 13.7)) { fc[p] = SPOT[0]; fc[p + 1] = SPOT[1]; fc[p + 2] = SPOT[2]; continue; }
+      const a = (1 - sstep(0.0, 0.6, av)) * (1 - 0.6 * sstep(0.7, 1, u));
+      let r = lerp(PINK[0], CRIMSON[0], a), g = lerp(PINK[1], CRIMSON[1], a), b = lerp(PINK[2], CRIMSON[2], a);
+      const e = Math.max(sstep(0.6, 0.86, av + 0.07 * Math.sin(u * 31 + idx)), 0.35 * sstep(0.9, 1, u));
+      r = lerp(r, WHITE[0], e); g = lerp(g, WHITE[1], e); b = lerp(b, WHITE[2], e);
+      const n = (1 - sstep(0.04, 0.2, u)) * (1 - sstep(0.2, 0.5, av)) + (1 - sstep(0.02, 0.09, u)) * 0.5;
+      fc[p] = lerp(r, NECTAR[0], n); fc[p + 1] = lerp(g, NECTAR[1], n); fc[p + 2] = lerp(b, NECTAR[2], n);
+    }
+  }
+  FRONT.set(key, fc);
+  return fc;
+}
+function petalColor(idx, t, nu, nv) {
+  const fc = frontColors(idx, nu, nv), t1 = 1 - 0.75 * t, t2 = 0.55 * (1 - 0.6 * t);
+  return (i, j, front) => {
+    if (front) { const p = (i * nv + j) * 3; PC[0] = fc[p]; PC[1] = fc[p + 1]; PC[2] = fc[p + 2]; return PC; }
+    const green = clamp((1 - sstep(0.15, 0.75, PU[i])) * t1 + (1 - sstep(0.1, 0.3, Math.abs(PV[j]))) * t2);
+    PC[0] = lerp(BACK[0], BUDG[0], green); PC[1] = lerp(BACK[1], BUDG[1], green); PC[2] = lerp(BACK[2], BUDG[2], green);
+    return PC;
+  };
+}
+const LEAF_F = [70, 168, 72], LEAF_B = [46, 120, 58], RIB = [150, 210, 120];
+const leafColor = (i, j, front) => {
+  const v = PV[j];
+  if (!front) return LEAF_B;
+  const m = Math.exp(-(v * v) / 0.01) * 0.7;
+  PC[0] = lerp(LEAF_F[0], RIB[0], m); PC[1] = lerp(LEAF_F[1], RIB[1], m); PC[2] = lerp(LEAF_F[2], RIB[2], m);
+  return PC;
+};
+
+/* ---------- tubes ---------- */
+const TN = 120, TV = 12;
+const TP = new Float32Array(TN * TV * 3), TG = new Float32Array(TN * TV * 3);
+// spine: fn(u) -> [x,y,z]; rad: fn(u)
+function tube(spine, nu, rad, colFn) {
+  const key = geoKey();
+  if (geoLoad(key, TP, TG)) { shadeGrid(TP, TG, nu, TV, true, colFn); return; }
+  const S = [];
+  for (let i = 0; i < nu; i++) S.push(spine(i / (nu - 1)));
+  for (let i = 0; i < nu; i++) {
+    const a = S[Math.max(0, i - 1)], b = S[Math.min(nu - 1, i + 1)];
+    const T = norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+    const ref = Math.abs(T[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const N1 = norm([T[1] * ref[2] - T[2] * ref[1], T[2] * ref[0] - T[0] * ref[2], T[0] * ref[1] - T[1] * ref[0]]);
+    const N2 = [T[1] * N1[2] - T[2] * N1[1], T[2] * N1[0] - T[0] * N1[2], T[0] * N1[1] - T[1] * N1[0]];
+    const rr = rad(i / (nu - 1));
+    for (let j = 0; j < TV; j++) {
+      const ang = j / TV * Math.PI * 2, c = Math.cos(ang), s = Math.sin(ang);
+      const gx = N1[0] * c + N2[0] * s, gy = N1[1] * c + N2[1] * s, gz = N1[2] * c + N2[2] * s;
+      const p = (i * TV + j) * 3;
+      TP[p] = S[i][0] + gx * rr; TP[p + 1] = S[i][1] + gy * rr; TP[p + 2] = S[i][2] + gz * rr;
+      TG[p] = gx; TG[p + 1] = gy; TG[p + 2] = gz;
+    }
+  }
+  geoSave(key, TP, TG, nu * TV);
+  shadeGrid(TP, TG, nu, TV, true, colFn);
+}
+function curve(bx, by, bz, az, phi0, k, L) {
+  // planar curve in the radial plane, returns spine fn
+  const pts = [], n = 60; let r = 0, y = 0;
+  for (let i = 0; i < n; i++) {
+    const u = i / (n - 1);
+    pts.push([bx + Math.cos(az) * r, by + y, bz + Math.sin(az) * r]);
+    const phi = phi0 + k * u;
+    r += Math.sin(phi) * L / (n - 1); y += Math.cos(phi) * L / (n - 1);
+  }
+  return u => { const f = u * (n - 1), i = Math.min(n - 2, f | 0), t = f - i; return [lerp(pts[i][0], pts[i + 1][0], t), lerp(pts[i][1], pts[i + 1][1], t), lerp(pts[i][2], pts[i + 1][2], t)]; };
+}
+
+const STEM = [78, 160, 70], FIL = [205, 232, 182], ANTH = [178, 66, 26], POLLEN = [226, 110, 40], STIG = [196, 228, 160];
+const flat = c => () => c;
+// main stem goes down from the top branch point
+const stemSpine = u => [0.1 * u * u, -0.3 - u * (4.4 + 2.4 * PORT), 0.04 * u];   // longer on tall screens
+
+/* flower transform: local +Y (flower axis) -> world direction d, placed at base B */
+let XF = null;
+function makeXF(B, d, spin) {
+  const Y = norm(d.slice());
+  const ref = Math.abs(Y[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1];
+  let X = norm([ref[1] * Y[2] - ref[2] * Y[1], ref[2] * Y[0] - ref[0] * Y[2], ref[0] * Y[1] - ref[1] * Y[0]]);
+  let Z = [X[1] * Y[2] - X[2] * Y[1], X[2] * Y[0] - X[0] * Y[2], X[0] * Y[1] - X[1] * Y[0]];
+  const c = Math.cos(spin), s = Math.sin(spin);
+  const X2 = [X[0] * c + Z[0] * s, X[1] * c + Z[1] * s, X[2] * c + Z[2] * s];
+  const Z2 = [Z[0] * c - X[0] * s, Z[1] * c - X[1] * s, Z[2] * c - X[2] * s];
+  return [X2, Y, Z2, B];
+}
+function applyXF(P, G, n) {
+  if (!XF) return;
+  const [X, Y, Z, B] = XF;
+  for (let k = 0; k < n * 3; k += 3) {
+    const x = P[k], y = P[k + 1], z = P[k + 2];
+    P[k] = B[0] + X[0] * x + Y[0] * y + Z[0] * z;
+    P[k + 1] = B[1] + X[1] * x + Y[1] * y + Z[1] * z;
+    P[k + 2] = B[2] + X[2] * x + Y[2] * y + Z[2] * z;
+    const a = G[k], b = G[k + 1], e = G[k + 2];
+    G[k] = X[0] * a + Y[0] * b + Z[0] * e;
+    G[k + 1] = X[1] * a + Y[1] * b + Z[1] * e;
+    G[k + 2] = X[2] * a + Y[2] * b + Z[2] * e;
+  }
+}
+
+/* ---------- scene ---------- */
+// buds open once, then the flowers keep turning slowly around their own axis while the camera sways
+const BUD = 1.5, OPEN = 8;
+const SPIN_AT = BUD + OPEN * 0.75, SPIN_RAMP = 4, SPIN_SPEED = Math.PI * 2 / 60;   // one full turn of each flower ~60 s
+function bloomAt(time) {
+  if (time < BUD) return 0;
+  return Math.min(1, (time - BUD) / OPEN);
+}
+// spin angle: still at first, eases into a steady slow turn (no jerk)
+function spinAt(time) {
+  const x = (time - SPIN_AT) / SPIN_RAMP;
+  if (x <= 0) return 0;
+  if (x < 1) return SPIN_SPEED * SPIN_RAMP * (x * x * x - x * x * x * x / 2);
+  return SPIN_SPEED * SPIN_RAMP * (0.5 + (x - 1));
+}
+
+const SOURCES = [];   // flower centres for the sparkles, filled each frame
+// three lilies like the photo: one faces the viewer, one looks left, one looks right
+const FLOWERS = [
+  { base: [0.05, 0.12, 0.45], dir: [0.05, 0.5, 1], spin: 0.25, from: 0.07, delay: 0 },
+  { base: [-1.55, -0.32, -0.05], dir: [-1, 0.42, 0.3], spin: 1.1, from: 0.16, delay: 0.1 },
+  { base: [1.6, 0.42, -0.25], dir: [1, 0.62, 0.15], spin: 2.3, from: 0.0, delay: 0.2 }
+];
+
+// portrait screens: the side flowers sit above and below the main one
+const PORT_LAYOUT = [[-0.05, 0.35, 0.35], [-0.6, -1.95, 0.1], [0.6, 2.45, -0.2]];
+
+function lily(T, fi) {
+  // ovary at the flower base
+  tube(u => [0, -0.22 + u * 0.3, 0], 24, u => 0.095 * Math.pow(Math.sin(Math.PI * (0.12 + 0.8 * u)), 0.7), flat([96, 178, 80]));
+
+  // stamens + pistil (inside the bud first, then reaching out)
+  const g = ease((T - 0.35) / 0.65);
+  for (let s = 0; s < 6; s++) {
+    const az = s * Math.PI / 3 + Math.PI / 6 + 0.12 * Math.sin(s * 2.3 + fi);
+    const L = 0.95 * (0.35 + 0.65 * g) * (0.94 + 0.08 * hash(s, fi, 2));
+    const sp = curve(0, 0.05, 0, az, 0.06 + 0.62 * g, -0.75 * g, L);
+    tube(sp, fi === 0 ? 90 : 40, () => 0.014, flat(FIL));
+    const tip = sp(1), ta = az + Math.PI / 2 + 0.5 * Math.sin(s * 3.1 + fi);
+    const dx = Math.cos(ta) * 0.085, dz = Math.sin(ta) * 0.085;
+    tube(u => [tip[0] + dx * (2 * u - 1), tip[1] + 0.025 + 0.02 * Math.sin(Math.PI * u), tip[2] + dz * (2 * u - 1)], fi === 0 ? 30 : 16,
+      u => 0.034 * Math.pow(Math.sin(Math.PI * u), 0.6) * (0.4 + 0.6 * g), (i, j) => (j % 3 ? ANTH : POLLEN));
+  }
+  const ps = curve(0, 0.05, 0, 0.5 + fi, 0.05 + 0.28 * g, -0.12 * g, 1.02 * (0.35 + 0.65 * g));
+  tube(ps, fi === 0 ? 90 : 40, u => 0.02 + 0.006 * u, flat([176, 216, 150]));
+  const st = ps(1);
+  tube(u => [st[0], st[1] - 0.03 + u * 0.08, st[2]], 12, u => 0.052 * Math.pow(Math.sin(Math.PI * u), 0.55), flat(STIG));
+
+  // petals: 3 outer tepals open first, 3 inner follow
+  for (let p = 0; p < 6; p++) {
+    const inner = p % 2 === 1;
+    const nu = Math.round((fi === 0 ? 120 : 80) * DENS), nv = Math.round((fi === 0 ? 44 : 30) * DENS);
+    const t = ease5(inner ? (T - 0.1) / 0.9 : T / 0.88);
+    const az = p * Math.PI / 3 + 0.04 * Math.sin(p * 1.7 + fi);
+    sheet({
+      bx: 0, by: 0, bz: 0, az,
+      r0: inner ? 0.07 : 0.088, y0: inner ? 0.05 : 0.03,
+      L: lerp(1.0, 1.16, t) * (inner ? 1.0 : 1.03),
+      W: inner ? 0.25 : 0.2,
+      phi0: lerp(inner ? 0.4 : 0.46, inner ? 0.84 : 0.92, t),
+      k1: lerp(-1.0, 0.5, t), k2: lerp(0, 0.95 + 0.1 * Math.sin(p * 2.1 + fi), t),
+      wrap: lerp(0.21, 2.2, t), groove: lerp(0.05, 0.22, t), ruffle: 0.032 * t,
+      shape: petalShape
+    }, nu, nv, petalColor(p + fi * 6, t, nu, nv));
+  }
+}
+
+function scene(time) {
+  const T = bloomAt(time);
+  const c = ease(T);
+  // flower poses first: the camera frames the main (front) lily in close-up
+  const pose = FLOWERS.map((f, fi) => {
+    const Tf = clamp((T - f.delay) / (1 - 0.2)), open = ease(Tf);
+    // buds point upward, then turn to their final direction while opening
+    const fd = norm(f.dir.slice());
+    const d = norm([lerp(fd[0] * 0.35, fd[0], open), lerp(1, fd[1], open), lerp(fd[2] * 0.35, fd[2], open)]);
+    const L = PORT_LAYOUT[fi];
+    const B = [lerp(f.base[0], L[0], PORT), lerp(f.base[1], L[1], PORT), lerp(f.base[2], L[2], PORT)];
+    return { Tf, open, d, B };
+  });
+  const m = pose[0], reach = lerp(0.45, 0.3, m.open);
+  const tgt = [m.B[0] + m.d[0] * reach, m.B[1] + m.d[1] * reach, m.B[2] + m.d[2] * reach];
+  // close-up: the main flower fills the short side of the screen, the other two run off the edges
+  const DIST = 6.5, HALF = lerp(0.8, 1.32, ease(m.open));
+  F = Math.min(W, H) / 2 * DIST / HALF;
+  const k = ease((time - SPIN_AT) / SPIN_RAMP);
+  const sway = k * (0.42 * Math.sin((time - SPIN_AT) * Math.PI * 2 / 36));
+  const tilt = k * 0.08 * Math.sin((time - SPIN_AT) * Math.PI * 2 / 23);
+  setCam(sway, lerp(0.22, 0.42, c) + tilt, DIST, tgt);
+
+  XF = null;
+  SOURCES.length = 0;
+  // main stem and leaves (never change shape)
+  geoBase = 's'; geoN = 0;
+  tube(stemSpine, 120, u => 0.055 + 0.018 * u, flat(STEM));
+  [[0.2, 2.3], [0.3, -0.6], [0.42, 1.1], [0.52, -2.2], [0.64, 0.4]].forEach(([u, az], n) => {
+    const p = stemSpine(u);
+    sheet({ bx: p[0], by: p[1], bz: p[2], az, r0: 0.04, y0: 0, L: 0.85 - n * 0.04, W: 0.042, phi0: 0.55, k1: 0.9, k2: 0.35, wrap: 0.22, groove: 0.25, ruffle: 0, shape: leafShape }, 50, 12, leafColor);
+  });
+
+  FLOWERS.forEach((f, fi) => {
+    const { Tf, open, d, B } = pose[fi];
+    // flower stalk from the main stem to the flower base
+    XF = null;
+    geoBase = open >= 1 ? 'p' + fi : null; geoN = 0;
+    const S = stemSpine(f.from);
+    const E = [B[0] - d[0] * 0.2, B[1] - d[1] * 0.2, B[2] - d[2] * 0.2];
+    const M = [lerp(S[0], E[0], 0.25), Math.max(S[1], E[1]) + 0.05, lerp(S[2], E[2], 0.25)];
+    tube(u => { const a = (1 - u) * (1 - u), b = 2 * u * (1 - u), e = u * u; return [a * S[0] + b * M[0] + e * E[0], a * S[1] + b * M[1] + e * E[1], a * S[2] + b * M[2] + e * E[2]]; },
+      50, u => 0.045 - 0.012 * u, flat(STEM));
+    // skip a flower that is entirely off screen (the side lilies often are, in close-up)
+    const hx = B[0] + d[0] * 0.4 - eye[0], hy = B[1] + d[1] * 0.4 - eye[1], hz = B[2] + d[2] * 0.4 - eye[2];
+    const cz = hx * fw[0] + hy * fw[1] + hz * fw[2];
+    if (cz > 0.3) {
+      const px = W / 2 + F * (hx * rt[0] + hy * rt[1] + hz * rt[2]) / cz, py = H / 2 - F * (hx * up[0] + hy * up[1] + hz * up[2]) / cz;
+      const pr = F * 1.5 / cz + ch * 12;               // flower radius + room for the glow
+      if (px + pr < 0 || px - pr > W || py + pr < 0 || py - pr > H) return;
+    }
+    XF = makeXF(B, d, f.spin + spinAt(time) * (fi === 1 ? -1 : 1));
+    geoBase = Tf >= 1 ? 'f' + fi + ':' : null; geoN = 0;
+    lily(Tf, fi);
+    geoBase = null;
+    SOURCES.push({ B, d, open, fi });
+  });
+  XF = null;
+}
+
+/* ---------- draw ---------- */
+let t0 = null, done = false, paused = false;
+
+/* ---------- ASCII glow: blur the flower colours over the character grid ---------- */
+const GLOW_CH = '.,:;+*', GLOW_R = 5;
+function boxBlur(a) {
+  const r = GLOW_R, n = 2 * r + 1;
+  for (let y = 0; y < R; y++) {                       // horizontal
+    const o = y * C; let s = 0;
+    for (let x = -r; x <= r; x++) s += a[o + Math.min(C - 1, Math.max(0, x))];
+    for (let x = 0; x < C; x++) {
+      gT[o + x] = s / n;
+      s += a[o + Math.min(C - 1, x + r + 1)] - a[o + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < C; x++) {                       // vertical
+    let s = 0;
+    for (let y = -r; y <= r; y++) s += gT[Math.min(R - 1, Math.max(0, y)) * C + x];
+    for (let y = 0; y < R; y++) {
+      a[y * C + x] = s / n;
+      s += gT[Math.min(R - 1, y + r + 1) * C + x] - gT[Math.max(0, y - r) * C + x];
+    }
+  }
+}
+function glowField() {
+  for (let k = 0; k < zb.length; k++) {
+    if (zb[k] === 0) { gR[k] = gG[k] = gB[k] = 0; continue; }
+    const w = 0.35 + lb[k];
+    gR[k] = cr[k] * w; gG[k] = cg[k] * w; gB[k] = cb[k] * w;
+  }
+  for (const a of [gR, gG, gB]) { boxBlur(a); boxBlur(a); }
+}
+
+/* ---------- sparkles: pollen-like specks drifting up around open flowers ---------- */
+const SPARK_N = 36;
+function sparkles(time) {
+  sA.fill(0);
+  for (const s of SOURCES) {
+    if (s.open < 0.3) continue;
+    const vis = sstep(0.3, 0.9, s.open);
+    for (let i = 0; i < SPARK_N; i++) {
+      const h1 = hash(i, s.fi, 1), h2 = hash(i, s.fi, 2), h3 = hash(i, s.fi, 3), h4 = hash(i, s.fi, 4);
+      const life = (time * (0.08 + 0.06 * h4) + h1) % 1;
+      const ang = h2 * Math.PI * 2, rad = 0.35 + 0.9 * h3;
+      const x = s.B[0] + s.d[0] * 0.45 + Math.cos(ang) * rad + 0.08 * Math.sin(time * 1.3 + i);
+      const y = s.B[1] + s.d[1] * 0.45 - 0.4 + life * 1.6;
+      const z = s.B[2] + s.d[2] * 0.45 + Math.sin(ang) * rad;
+      const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
+      const cz = dx * fw[0] + dy * fw[1] + dz * fw[2];
+      if (cz < 0.1) continue;
+      const inv = 1 / cz;
+      const col = ((W / 2 + F * (dx * rt[0] + dy * rt[1] + dz * rt[2]) * inv - ox) / cw) | 0;
+      const row = ((H / 2 - F * (dx * up[0] + dy * up[1] + dz * up[2]) * inv - oy) / ch) | 0;
+      if (col < 0 || col >= C || row < 0 || row >= R) continue;
+      const k = row * C + col;
+      if (zb[k] > inv) continue;                       // hidden behind a petal
+      const a = Math.sin(Math.PI * life) * vis * (0.55 + 0.45 * Math.sin(time * 7 + h4 * 40));
+      if (a > sA[k]) { sA[k] = a; sZ[k] = h2; }
+    }
+  }
+}
+
+function frame(force) {
+  if (!zb) return 0;
+  const time = t0 === null ? 0 : (performance.now() - t0) / 1000;
+  zb.fill(0);
+  scene(time);
+  glowField();
+  sparkles(time);
+  const bloom = bloomAt(time);
+  const gain = (1.3 + 1.3 * ease(bloom)) * (0.85 + 0.15 * Math.sin(time * 1.7)) * (1 - 0.25 * PORT);   // glow breathes
+  // one pass over the grid: write each glyph (mask x colour) into the pixel buffer, and the blurred glow into the bloom image
+  s32.fill(0xff000000);
+  const NR = RAMP.length, NG = GLOW_CH.length, SPK = NR + NG, bk = 0.22 * gain;
+  let k = 0;
+  for (let y = 0; y < R; y++) {
+    const py = rowY[y];
+    for (let x = 0; x < C; x++, k++) {
+      const m = Math.max(gR[k], gG[k], gB[k]);
+      b32[k] = m * bk < 2 ? 0xff000000
+        : 0xff000000 | (Math.min(255, gB[k] * bk) << 16) | (Math.min(255, gG[k] * bk) << 8) | Math.min(255, gR[k] * bk);
+      let gi, r, g, b;
+      if (zb[k] !== 0) {
+        gi = Math.min(NR - 1, (lb[k] * NR) | 0); r = cr[k]; g = cg[k]; b = cb[k];
+      } else if (sA[k] > 0.1) {                        // sparkle: pale pink, fading
+        const a = sA[k], al = Math.min(1, 0.35 + a);
+        gi = SPK + (a > 0.7 ? 0 : a > 0.4 ? 1 : 2);
+        r = 255 * al; g = (190 + 50 * sZ[k]) * al; b = (200 + 40 * sZ[k]) * al;
+      } else {                                         // halo around the flowers
+        const I = m / 255 * gain;
+        if (I < 0.07) continue;
+        gi = NR + Math.min(NG - 1, ((I - 0.07) * 9) | 0);
+        const bb = Math.min(1, 0.35 + I * 1.3) / m * 255;
+        r = gR[k] * bb; g = gG[k] * bb; b = gB[k] * bb;
+      }
+      r |= 0; g |= 0; b |= 0;
+      const o = py * W + colX[x], e = GS[gi + 1];
+      for (let q = GS[gi]; q < e; q++) {
+        const a = GA[q];
+        s32[o + GO[q]] = 0xff000000 | (((b * a) >> 8) << 16) | (((g * a) >> 8) << 8) | ((r * a) >> 8);
+      }
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.putImageData(sImg, 0, 0);
+  // soft bloom: the blurred glow field stretched over the screen and added on top (no read-back of the big canvas)
+  bctx.putImageData(bImg, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.drawImage(bl, 0, 0, C, R, ox, oy, C * cw, R * ch);
+  ctx.globalCompositeOperation = 'source-over';
+  return time;
+}
+
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// adaptive quality: if frames stay slow (weak phone), use fewer, larger characters
+let slowAvg = 0, slowN = 0;
+function loop() {
+  if (paused) return;
+  const a = performance.now();
+  frame();
+  const dt = performance.now() - a;
+  slowAvg = slowAvg * 0.9 + dt * 0.1;
+  if (++slowN > 40 && slowAvg > 34 && quality > 0.45) { quality *= 0.8; slowN = 0; slowAvg = 0; resize(); }
+  requestAnimationFrame(loop);
+}
+document.addEventListener('visibilitychange', () => { slowN = 0; slowAvg = 0; });
+function start() {
+  if (still) { t0 = performance.now() - (BUD + OPEN + 1) * 1000; done = true; frame(); return; }
+  if (!paused && t0 !== null) { t0 = performance.now(); return; }
+  t0 = performance.now(); done = false; paused = false; requestAnimationFrame(loop);
+}
+addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') start(); });
+let rzT;
+new ResizeObserver(() => { clearTimeout(rzT); rzT = setTimeout(() => { resize(); if (done) frame(); }, 60); }).observe(cv);
+window.__lily = { frameAt: s => { paused = true; t0 = performance.now() - s * 1000; frame(); } };
+resize();
+start();
+}
+</script>
+</body>
+</html>
