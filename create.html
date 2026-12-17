@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>ASCII-лилия — создать подарок</title>
+<style>
+:root{color-scheme:dark;--tx:#ff78ac;--dim:#8a5a6e;--line:#2a1a22;--bg:#070507}
+*{box-sizing:border-box;margin:0}
+html,body{background:#000;color:#f3dde6;font:15px/1.5 ui-monospace,Consolas,'Courier New',monospace}
+body{min-height:100vh;padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 40px max(16px,env(safe-area-inset-left))}
+.wrap{max-width:1040px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:32px;align-items:start}
+@media (max-width:760px){.wrap{grid-template-columns:1fr}}
+h1{font-size:clamp(22px,4vw,30px);color:var(--tx);text-shadow:0 0 10px var(--tx);margin-bottom:4px;letter-spacing:.02em}
+.sub{color:var(--dim);margin-bottom:24px}
+label{display:block;margin:18px 0 6px;color:#d9b6c5}
+label small{color:var(--dim)}
+input[type=text],textarea,select{width:100%;padding:12px 14px;border:1px solid #3a2530;border-radius:10px;background:var(--bg);color:#fff;font:inherit;font-size:16px}
+textarea{min-height:96px;resize:vertical}
+input:focus-visible,textarea:focus-visible,select:focus-visible,button:focus-visible,.sw input:focus-visible+span{outline:2px solid var(--tx);outline-offset:2px}
+.count{float:right;color:var(--dim);font-size:13px}
+.themes{display:flex;flex-wrap:wrap;gap:10px}
+.sw{position:relative;cursor:pointer}
+.sw input{position:absolute;opacity:0;width:1px;height:1px}
+.sw span{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid #3a2530;border-radius:22px;background:var(--bg)}
+.sw i{width:16px;height:16px;border-radius:50%;box-shadow:0 0 8px currentColor}
+.sw input:checked+span{border-color:var(--tx);box-shadow:0 0 0 1px var(--tx) inset}
+.row{display:flex;gap:12px}.row>div{flex:1}
+.out{margin-top:28px;padding:18px;border:1px solid var(--line);border-radius:14px;background:#050305}
+.link{display:flex;gap:8px}
+.link input{flex:1;font-size:13px;color:#e8c6d4}
+button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border:1px solid var(--tx);border-radius:10px;background:#1a0b12;color:#ffd6e6;font:inherit;cursor:pointer;text-decoration:none;white-space:nowrap}
+button:hover,.btn:hover{background:#2a1220}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.qr{display:flex;gap:16px;align-items:center;margin-top:16px;flex-wrap:wrap}
+.qr canvas{background:#fff;border-radius:8px;width:168px;height:168px;image-rendering:pixelated}
+.note{color:var(--dim);font-size:13px;margin-top:8px}
+.err{color:#ff8a8a}
+.phone{position:sticky;top:20px}
+.frame{width:100%;aspect-ratio:9/19.5;border:1px solid #3a2530;border-radius:28px;overflow:hidden;background:#000;box-shadow:0 0 30px rgba(255,90,150,.12)}
+.frame iframe{width:100%;height:100%;border:0;display:block}
+.phone .acts{justify-content:center}
+#status{min-height:1.5em;color:var(--tx);margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <main>
+    <h1>✿ лилия-подарок</h1>
+    <p class="sub">Заполни поля — получишь ссылку и QR-код. Человек откроет её, нажмёт «открыть», и для него распустится лилия с твоими словами.</p>
+
+    <form id="f" autocomplete="off" onsubmit="return false">
+      <label for="to">Кому <small>(имя, обязательно)</small></label>
+      <input id="to" type="text" maxlength="32" placeholder="Малика" required>
+
+      <label for="from">От кого</label>
+      <input id="from" type="text" maxlength="40" placeholder="Азиз">
+
+      <label for="msg">Сообщение <span class="count" id="cnt">0 / 220</span></label>
+      <textarea id="msg" maxlength="220" placeholder="С днём рождения! Пусть каждый день будет таким же красивым, как этот цветок."></textarea>
+
+      <label>Цвет лилии</label>
+      <div class="themes" role="radiogroup" aria-label="Цвет лилии">
+        <label class="sw"><input type="radio" name="c" value="red" checked><span><i style="color:#ff3c86;background:#ff3c86"></i>Stargazer</span></label>
+        <label class="sw"><input type="radio" name="c" value="white"><span><i style="color:#fff;background:#fff"></i>Белая</span></label>
+        <label class="sw"><input type="radio" name="c" value="purple"><span><i style="color:#b45cff;background:#b45cff"></i>Фиолетовая</span></label>
+        <label class="sw"><input type="radio" name="c" value="gold"><span><i style="color:#ffc23a;background:#ffc23a"></i>Золотая</span></label>
+      </div>
+
+      <div class="row">
+        <div>
+          <label for="l">Язык экрана</label>
+          <select id="l"><option value="ru">Русский</option><option value="uz">Oʻzbekcha</option></select>
+        </div>
+        <div>
+          <label for="m">Музыка</label>
+          <select id="m"><option value="">Без музыки</option><option value="1">Мелодия 1</option><option value="2">Мелодия 2</option><option value="3">Мелодия 3</option></select>
+        </div>
+      </div>
+    </form>
+
+    <section class="out" aria-labelledby="outh">
+      <h2 id="outh" class="sub" style="margin:0 0 10px;font-size:15px">Ссылка для подарка</h2>
+      <div class="link"><input id="link" type="text" readonly aria-label="Готовая ссылка" placeholder="сначала впиши имя"></div>
+      <div class="acts">
+        <button id="copy" type="button">Скопировать</button>
+        <a id="open" class="btn" target="_blank" rel="noopener">Открыть</a>
+        <button id="share" type="button" hidden>Поделиться</button>
+      </div>
+      <div id="status" role="status" aria-live="polite"></div>
+      <div class="qr">
+        <canvas id="qr" width="168" height="168" aria-label="QR-код ссылки"></canvas>
+        <div>
+          <button id="dl" type="button">Скачать QR</button>
+          <p class="note" id="qrnote">QR можно распечатать на открытке.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="phone" aria-label="Превью">
+    <div class="frame"><iframe id="pv" title="Превью подарка" loading="lazy"></iframe></div>
+    <div class="acts"><button id="re" type="button">↻ Обновить превью</button></div>
+  </aside>
+</div>
+
+<script>
+{
+/* ---------- link ---------- */
+const $ = id => document.getElementById(id);
+// links that are shared (copy, QR, open) always point to the public site; opened locally (file://, localhost)
+// the constructor would otherwise hand out an address that works only on this computer
+const SITE = 'https://shake0707.github.io/ascii-liliya/';
+const isLocal = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1|\[::1\]|.*\.local)$/.test(location.hostname);
+const localBase = () => location.protocol === 'file:' ? new URL('index.html', location.href).href : new URL('./', location.href).href;
+const base = () => isLocal ? SITE : localBase();
+function b64url(str) {
+  const b = new TextEncoder().encode(str);
+  let s = ''; for (const x of b) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function data() {
+  const g = {};
+  const to = $('to').value.trim(), from = $('from').value.trim(), msg = $('msg').value.trim();
+  if (to) g.t = to;
+  if (from) g.f = from;
+  if (msg) g.s = msg;
+  const c = document.querySelector('input[name=c]:checked').value; if (c !== 'red') g.c = c;
+  if ($('l').value !== 'ru') g.l = $('l').value;
+  if ($('m').value) g.m = $('m').value;
+  return g;
+}
+const linkFor = (g, b = base()) => b + '?d=' + b64url(JSON.stringify(g));
+
+/* ---------- QR code (byte mode, ECC M, falls back to L for long links) ---------- */
+const QR = (() => {
+  const ECC = { L: [-1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+                M: [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28] };
+  const BLK = { L: [-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],
+                M: [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49] };
+  const FMT = { L: 1, M: 0 };
+  const rawModules = v => {
+    let r = (16 * v + 128) * v + 64;
+    if (v >= 2) { const n = Math.floor(v / 7) + 2; r -= (25 * n - 10) * n - 55; if (v >= 7) r -= 36; }
+    return r;
+  };
+  const dataCodewords = (v, e) => Math.floor(rawModules(v) / 8) - ECC[e][v] * BLK[e][v];
+  const alignPos = v => {
+    if (v === 1) return [];
+    const n = Math.floor(v / 7) + 2, size = v * 4 + 17;
+    const step = v === 32 ? 26 : Math.ceil((v * 4 + 4) / (n * 2 - 2)) * 2;
+    const r = [6];
+    for (let p = size - 7; r.length < n; p -= step) r.splice(1, 0, p);
+    return r;
+  };
+  const gmul = (x, y) => { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11d); z ^= ((y >>> i) & 1) * x; } return z & 255; };
+  function rsDivisor(deg) {
+    const r = new Array(deg).fill(0); r[deg - 1] = 1; let root = 1;
+    for (let i = 0; i < deg; i++) {
+      for (let j = 0; j < deg; j++) { r[j] = gmul(r[j], root); if (j + 1 < deg) r[j] ^= r[j + 1]; }
+      root = gmul(root, 2);
+    }
+    return r;
+  }
+  function rsRemainder(dat, div) {
+    const r = div.map(() => 0);
+    for (const b of dat) { const f = b ^ r.shift(); r.push(0); div.forEach((c, i) => { r[i] ^= gmul(c, f); }); }
+    return r;
+  }
+  function encode(text) {
+    const bytes = Array.from(new TextEncoder().encode(text));
+    let v, e;
+    outer: for (e of ['M', 'L']) for (v = 1; v <= 40; v++) {
+      const need = 4 + (v < 10 ? 8 : 16) + bytes.length * 8;
+      if (need <= dataCodewords(v, e) * 8) break outer;
+    }
+    if (v > 40) throw new Error('Слишком длинная ссылка для QR');
+    // data bits
+    const bits = [];
+    const put = (val, n) => { for (let i = n - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+    put(4, 4); put(bytes.length, v < 10 ? 8 : 16); bytes.forEach(b => put(b, 8));
+    const cap = dataCodewords(v, e) * 8;
+    put(0, Math.min(4, cap - bits.length));
+    put(0, (8 - bits.length % 8) % 8);
+    for (let p = 0xec; bits.length < cap; p ^= 0xec ^ 0x11) put(p, 8);
+    const dat = [];
+    for (let i = 0; i < bits.length; i += 8) { let b = 0; for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j]; dat.push(b); }
+    // error correction + interleave
+    const nb = BLK[e][v], el = ECC[e][v], raw = Math.floor(rawModules(v) / 8);
+    const nShort = nb - raw % nb, shortLen = Math.floor(raw / nb), div = rsDivisor(el);
+    const blocks = [];
+    for (let i = 0, k = 0; i < nb; i++) {
+      const d = dat.slice(k, k + shortLen - el + (i < nShort ? 0 : 1)); k += d.length;
+      const ec = rsRemainder(d, div);
+      if (i < nShort) d.push(0);
+      blocks.push(d.concat(ec));
+    }
+    const cw = [];
+    for (let i = 0; i < blocks[0].length; i++)
+      for (let j = 0; j < blocks.length; j++)
+        if (i !== shortLen - el || j >= nShort) cw.push(blocks[j][i]);
+    // matrix
+    const size = v * 4 + 17;
+    const mod = Array.from({ length: size }, () => new Array(size).fill(false));
+    const fn = Array.from({ length: size }, () => new Array(size).fill(false));
+    const set = (x, y, dark) => { mod[y][x] = dark; fn[y][x] = true; };
+    for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+    const finder = (cx, cy) => {
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const d = Math.max(Math.abs(dx), Math.abs(dy)), x = cx + dx, y = cy + dy;
+        if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, d !== 2 && d !== 4);
+      }
+    };
+    finder(3, 3); finder(size - 4, 3); finder(3, size - 4);
+    const ap = alignPos(v), na = ap.length;
+    for (let i = 0; i < na; i++) for (let j = 0; j < na; j++) {
+      if ((i === 0 && j === 0) || (i === 0 && j === na - 1) || (i === na - 1 && j === 0)) continue;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(ap[i] + dx, ap[j] + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+    }
+    const drawFormat = mask => {
+      const d = FMT[e] << 3 | mask; let r = d;
+      for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537);
+      const b = (d << 10 | r) ^ 0x5412, bit = i => ((b >>> i) & 1) !== 0;
+      for (let i = 0; i <= 5; i++) set(8, i, bit(i));
+      set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
+      for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+      for (let i = 0; i < 8; i++) set(size - 1 - i, 8, bit(i));
+      for (let i = 8; i < 15; i++) set(8, size - 15 + i, bit(i));
+      set(8, size - 8, true);
+    };
+    drawFormat(0);
+    if (v >= 7) {
+      let r = v; for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1f25);
+      const b = v << 12 | r;
+      for (let i = 0; i < 18; i++) { const bt = ((b >>> i) & 1) !== 0, a = size - 11 + i % 3, c = Math.floor(i / 3); set(a, c, bt); set(c, a, bt); }
+    }
+    // codewords in the zig-zag order
+    let i = 0;
+    for (let right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (let vert = 0; vert < size; vert++) for (let j = 0; j < 2; j++) {
+        const x = right - j, up = ((right + 1) & 2) === 0, y = up ? size - 1 - vert : vert;
+        if (!fn[y][x] && i < cw.length * 8) { mod[y][x] = ((cw[i >>> 3] >>> (7 - (i & 7))) & 1) !== 0; i++; }
+      }
+    }
+    // pick the mask with the lowest penalty
+    const maskFn = [(x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, (x, y) => x % 3 === 0, (x, y) => (x + y) % 3 === 0,
+      (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0, (x, y) => x * y % 2 + x * y % 3 === 0,
+      (x, y) => (x * y % 2 + x * y % 3) % 2 === 0, (x, y) => ((x + y) % 2 + x * y % 3) % 2 === 0];
+    const applyMask = m => { for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (!fn[y][x] && maskFn[m](x, y)) mod[y][x] = !mod[y][x]; };
+    const penalty = () => {
+      let p = 0, dark = 0;
+      for (let a = 0; a < size; a++) {
+        let rr = 1, rc = 1;
+        for (let b = 1; b < size; b++) {
+          if (mod[a][b] === mod[a][b - 1]) { if (++rr === 5) p += 3; else if (rr > 5) p++; } else rr = 1;
+          if (mod[b][a] === mod[b - 1][a]) { if (++rc === 5) p += 3; else if (rc > 5) p++; } else rc = 1;
+        }
+      }
+      for (let y = 0; y < size - 1; y++) for (let x = 0; x < size - 1; x++) {
+        const c = mod[y][x];
+        if (c === mod[y][x + 1] && c === mod[y + 1][x] && c === mod[y + 1][x + 1]) p += 3;
+      }
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (mod[y][x]) dark++;
+      const tot = size * size;
+      p += (Math.ceil(Math.abs(dark * 20 - tot * 10) / tot) - 1) * 10;
+      return p;
+    };
+    let best = 0, bestP = Infinity;
+    for (let m = 0; m < 8; m++) {
+      applyMask(m); drawFormat(m);
+      const p = penalty();
+      if (p < bestP) { bestP = p; best = m; }
+      applyMask(m);                                  // undo (XOR)
+    }
+    applyMask(best); drawFormat(best);
+    return { size, mod, version: v, ecc: e };
+  }
+  return { encode };
+})();
+
+function drawQR(text) {
+  const cv = $('qr'), ctx = cv.getContext('2d');
+  const q = QR.encode(text), quiet = 4, n = q.size + quiet * 2;
+  const px = Math.max(3, Math.ceil(600 / n));            // big enough to print; CSS scales it down on screen
+  cv.width = cv.height = n * px;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.fillStyle = '#000';
+  for (let y = 0; y < q.size; y++) for (let x = 0; x < q.size; x++) if (q.mod[y][x]) ctx.fillRect((x + quiet) * px, (y + quiet) * px, px, px);
+  return q;
+}
+
+/* ---------- ui ---------- */
+let current = '', previewUrl = '', pvT;
+const status = t => { $('status').textContent = t; if (t) setTimeout(() => { if ($('status').textContent === t) $('status').textContent = ''; }, 2500); };
+function update() {
+  $('cnt').textContent = `${$('msg').value.length} / 220`;
+  const g = data();
+  if (!g.t) {
+    current = ''; $('link').value = ''; $('open').removeAttribute('href');
+    $('qrnote').textContent = 'Впиши имя — появится QR-код.';
+    $('qr').getContext('2d').clearRect(0, 0, $('qr').width, $('qr').height);
+    return;
+  }
+  current = linkFor(g);
+  previewUrl = linkFor(g, localBase());          // preview shows the copy this page was opened from
+  $('link').value = current; $('open').href = current;
+  try {
+    const q = drawQR(current);
+    $('qrnote').textContent = q.version > 15 ? 'Длинный текст → плотный QR. Для печати лучше сократить сообщение.' : 'QR можно распечатать на открытке.';
+    $('qrnote').classList.toggle('err', false);
+  } catch (e) { $('qrnote').textContent = e.message; $('qrnote').classList.add('err'); }
+  clearTimeout(pvT); pvT = setTimeout(preview, 700);
+}
+function preview() { if (previewUrl) $('pv').src = previewUrl; }
+async function copy() {
+  if (!current) { status('Сначала впиши имя'); $('to').focus(); return; }
+  try { await navigator.clipboard.writeText(current); }
+  catch { $('link').select(); document.execCommand('copy'); }
+  status('Ссылка скопирована ✓');
+}
+$('f').addEventListener('input', update);
+$('copy').addEventListener('click', copy);
+$('re').addEventListener('click', () => { if (current) { $('pv').src = 'about:blank'; setTimeout(preview, 50); } });
+$('dl').addEventListener('click', () => {
+  if (!current) { status('Сначала впиши имя'); return; }
+  const a = document.createElement('a');
+  a.download = `lily-qr-${($('to').value.trim() || 'gift').replace(/[^\p{L}\p{N}]+/gu, '-')}.png`;
+  a.href = $('qr').toDataURL('image/png'); a.click();
+});
+if (navigator.share) {
+  $('share').hidden = false;
+  $('share').addEventListener('click', () => { if (current) navigator.share({ title: 'Подарок 💌', url: current }).catch(() => {}); else status('Сначала впиши имя'); });
+}
+window.__qr = QR;   // for tests
+update();
+}
+</script>
+</body>
+</html>

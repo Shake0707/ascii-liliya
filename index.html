@@ -12,15 +12,43 @@
 html,body{height:100%;background:#000;overflow:hidden;overscroll-behavior:none}
 #stage{position:fixed;inset:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 canvas{display:block;width:100%;height:100%}
+#card{position:absolute;pointer-events:none;opacity:0;color:var(--tx,#ff78ac);font-family:ui-monospace,Consolas,'Courier New',monospace;text-align:center;text-shadow:0 0 6px var(--tx),0 0 20px var(--tx);white-space:pre-wrap;overflow-wrap:anywhere}
+#msg{line-height:1.4}
+#sig{margin-top:.9em;opacity:0}
+#gate{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:1.4em;padding:24px;background:rgba(0,0,0,.8);color:var(--tx,#ff78ac);font:700 clamp(20px,5.4vw,40px)/1.3 ui-monospace,Consolas,'Courier New',monospace;text-align:center;text-shadow:0 0 8px var(--tx),0 0 26px var(--tx);cursor:pointer;overflow-wrap:anywhere;transition:opacity .7s}
+#gate .tap{font-size:.55em;font-weight:400;animation:blink 1.1s steps(2,start) infinite}
+#gate.off{opacity:0;pointer-events:none}
+#gate:focus-visible{outline:none}
+@keyframes blink{to{visibility:hidden}}
+@media (prefers-reduced-motion:reduce){#gate .tap{animation:none}}
 </style>
 </head>
 <body>
-<div id="stage"><canvas id="c" aria-label="ASCII-анимация: лилия Stargazer распускается"></canvas></div>
+<div id="stage"><canvas id="c" aria-label="ASCII-анимация: лилия Stargazer распускается"></canvas><div id="card" aria-live="polite"><div id="msg"></div><div id="sig"></div></div><div id="gate" role="button" tabindex="0"><div class="gt"></div><div class="tap"></div></div></div>
 <script>
 {
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const RAMP = '.,-~:;=!*#$@';
+
+/* ---------- gift link: ?d=<base64url(JSON {t,f,s,c,m,l})> or plain ?to=&from=&msg=&c=&m=&l= ---------- */
+const QS = new URLSearchParams(location.search);
+function b64dec(x) {
+  x = x.replace(/-/g, '+').replace(/_/g, '/');
+  const b = atob(x + '==='.slice((x.length + 3) % 4));
+  return new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0)));
+}
+let GD = {};
+try { if (QS.get('d')) GD = JSON.parse(b64dec(QS.get('d'))) || {}; } catch (e) { GD = {}; }
+if (typeof GD !== 'object') GD = {};
+// user text is only ever put on screen through textContent or the canvas, never as HTML
+const pick = (k, q, n) => String(GD[k] ?? QS.get(q) ?? '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim().slice(0, n);
+const GIFT = { to: pick('t', 'to', 32), from: pick('f', 'from', 40), msg: pick('s', 'msg', 220), theme: pick('c', 'c', 10).toLowerCase(), music: pick('m', 'm', 2), lang: pick('l', 'l', 2) === 'uz' ? 'uz' : 'ru' };
+const REEL = QS.get('reel') === '1';          // video recording: fixed pixels, no start screen, no auto quality
+const PERSONAL = GIFT.to !== '';
+const card = document.getElementById('card'), msgEl = document.getElementById('msg'), sigEl = document.getElementById('sig');
+const gate = document.getElementById('gate');
 const CELLS = 42000;                   // character budget for the whole screen
+let CX = 0, CY = 0;                    // projection centre (moves aside when the gift text shows)
 let W, H, cw, ch, C, R, ox, oy, F = 1, fs, PORT = 0, quality = 1, DENS = 1;
 let zb, lb, cr, cg, cb;
 let gR, gG, gB, gT, sA, sZ;            // ASCII glow field, sparkle field
@@ -34,7 +62,7 @@ const GLYPHS = RAMP + '.,:;+*' + '*+·';                                        
 function resize() {
   const r = cv.getBoundingClientRect();
   if (r.width < 2 || r.height < 2) return;
-  const d = Math.min(devicePixelRatio || 1, 2);
+  const d = REEL ? 1 : Math.min(devicePixelRatio || 1, 2);
   W = cv.width = Math.round(r.width * d);
   H = cv.height = Math.round(r.height * d);
   // glyph size follows screen area: ~42k cells, never smaller than 4.8 css px (stays legible on phones)
@@ -74,6 +102,8 @@ function resize() {
   colX = new Int32Array(C); rowY = new Int32Array(R);
   for (let x = 0; x < C; x++) colX[x] = Math.max(0, Math.min(W - gw, Math.round(ox + x * cw) - 1));
   for (let y = 0; y < R; y++) rowY[y] = Math.max(0, Math.min(H - gh, Math.round(oy + y * ch) - 1));
+  CX = W / 2; CY = H / 2;
+  buildName(d);
   frame(true);
 }
 
@@ -105,7 +135,7 @@ function shadeGrid(P, G, nu, nv, closed, colFn) {
   applyXF(P, G, nu * nv);
   const ex = eye[0], ey = eye[1], ez = eye[2];
   const fx = fw[0], fy = fw[1], fz = fw[2], rx = rt[0], ry = rt[1], rz = rt[2], ux0 = up[0], uy0 = up[1], uz0 = up[2];
-  const Lx = LIGHT[0], Ly = LIGHT[1], Lz = LIGHT[2], hw = W / 2, hh = H / 2;
+  const Lx = LIGHT[0], Ly = LIGHT[1], Lz = LIGHT[2], hw = CX, hh = CY;
   for (let i = 0; i < nu; i++) {
     const i0 = i > 0 ? i - 1 : 0, i1 = i < nu - 1 ? i + 1 : nu - 1;
     for (let j = 0; j < nv; j++) {
@@ -223,8 +253,20 @@ function spot(u, v, s) {
   return (x - cx) ** 2 * 0.7 + (y - cy) ** 2 < rad * rad;
 }
 
-const CRIMSON = [225, 20, 82], PINK = [255, 96, 158], WHITE = [255, 240, 246], NECTAR = [196, 224, 96], SPOT = [118, 6, 42];
-const BACK = [230, 92, 150], BUDG = [96, 172, 74];
+// colour themes: ?c=red|white|purple|gold
+const THEMES = {
+  red:    { crimson: [225, 20, 82],   pink: [255, 96, 158],  white: [255, 240, 246], nectar: [196, 224, 96],  spot: [118, 6, 42],   back: [230, 92, 150],  text: [255, 120, 172], spark: [255, 205, 222] },
+  white:  { crimson: [255, 192, 210], pink: [244, 242, 232], white: [255, 255, 255], nectar: [204, 232, 118], spot: [212, 92, 128],  back: [222, 230, 208], text: [255, 242, 232], spark: [255, 250, 236] },
+  purple: { crimson: [146, 34, 206],  pink: [204, 126, 255], white: [246, 236, 255], nectar: [196, 228, 110], spot: [62, 8, 104],    back: [176, 120, 222], text: [206, 152, 255], spark: [230, 208, 255] },
+  gold:   { crimson: [255, 136, 14],  pink: [255, 206, 62],  white: [255, 248, 214], nectar: [190, 222, 92],  spot: [150, 54, 8],    back: [238, 188, 82],  text: [255, 198, 88],  spark: [255, 236, 182] }
+};
+let CRIMSON, PINK, WHITE, NECTAR, SPOT, BACK, TEXTC, SPARKC;
+const BUDG = [96, 172, 74];
+function setTheme(name) {
+  ({ crimson: CRIMSON, pink: PINK, white: WHITE, nectar: NECTAR, spot: SPOT, back: BACK, text: TEXTC, spark: SPARKC } = THEMES[name] || THEMES.red);
+  FRONT.clear();                                   // cached petal colours belong to the old theme
+  document.documentElement.style.setProperty('--tx', `rgb(${TEXTC.join(',')})`);
+}
 
 // colour functions write into one shared buffer (no allocations per point: this runs ~80k times a frame)
 const PC = [0, 0, 0];
@@ -343,6 +385,10 @@ function applyXF(P, G, n) {
 /* ---------- scene ---------- */
 // buds open once, then the flowers keep turning slowly around their own axis while the camera sways
 const BUD = 1.5, OPEN = 8;
+const TXT_AT = BUD + OPEN, CPS = 16;          // gift text: name after the bloom, then the message typed at CPS chars/s
+const MSG_AT = TXT_AT + 2.2;
+const SIG_AT = MSG_AT + GIFT.msg.length / CPS + 0.6;
+const FINAL = PERSONAL ? SIG_AT + 2 : BUD + OPEN + 1;     // a moment where everything is shown (reduced motion, video length)
 const SPIN_AT = BUD + OPEN * 0.75, SPIN_RAMP = 4, SPIN_SPEED = Math.PI * 2 / 60;   // one full turn of each flower ~60 s
 function bloomAt(time) {
   if (time < BUD) return 0;
@@ -428,6 +474,11 @@ function scene(time) {
   const k = ease((time - SPIN_AT) / SPIN_RAMP);
   const sway = k * (0.42 * Math.sin((time - SPIN_AT) * Math.PI * 2 / 36));
   const tilt = k * 0.08 * Math.sin((time - SPIN_AT) * Math.PI * 2 / 23);
+  // gift: after the bloom the flower slides aside (left on wide screens, up on tall ones) and shrinks a little
+  const tk = PERSONAL ? ease((time - TXT_AT) / 2.2) : 0;
+  CX = W / 2 - tk * (1 - PORT) * W * 0.21;
+  CY = H / 2 - tk * PORT * H * 0.17;
+  F *= 1 - tk * lerp(0.16, 0.2, PORT);
   setCam(sway, lerp(0.22, 0.42, c) + tilt, DIST, tgt);
 
   XF = null;
@@ -454,7 +505,7 @@ function scene(time) {
     const hx = B[0] + d[0] * 0.4 - eye[0], hy = B[1] + d[1] * 0.4 - eye[1], hz = B[2] + d[2] * 0.4 - eye[2];
     const cz = hx * fw[0] + hy * fw[1] + hz * fw[2];
     if (cz > 0.3) {
-      const px = W / 2 + F * (hx * rt[0] + hy * rt[1] + hz * rt[2]) / cz, py = H / 2 - F * (hx * up[0] + hy * up[1] + hz * up[2]) / cz;
+      const px = CX + F * (hx * rt[0] + hy * rt[1] + hz * rt[2]) / cz, py = CY - F * (hx * up[0] + hy * up[1] + hz * up[2]) / cz;
       const pr = F * 1.5 / cz + ch * 12;               // flower radius + room for the glow
       if (px + pr < 0 || px - pr > W || py + pr < 0 || py - pr > H) return;
     }
@@ -500,6 +551,80 @@ function glowField() {
   for (const a of [gR, gG, gB]) { boxBlur(a); boxBlur(a); }
 }
 
+/* ---------- gift text ---------- */
+// text area in device pixels: right side on wide screens, lower part on tall ones
+function textRect() {
+  return PORT > 0.5 ? { x: W * 0.06, y: H * 0.6, w: W * 0.88, h: H * 0.35 } : { x: W * 0.56, y: H * 0.12, w: W * 0.4, h: H * 0.76 };
+}
+let NM = null, NI = null, NX0 = 0, NXW = 1, NY0 = 0, NYH = 1, TR = null, shownN = -1;
+// rasterise "Name," onto the character grid (3x supersampled coverage per cell); the cells are then drawn
+// with the same glyph ramp and glow as the petals
+function buildName(d) {
+  NM = NI = null;
+  if (!PERSONAL) return;
+  const tr = textRect(), S = 3, txt = GIFT.to + ',';
+  TR = { c0: clamp(Math.floor((tr.x - ox) / cw), 0, C), c1: clamp(Math.ceil((tr.x + tr.w - ox) / cw), 0, C),
+         r0: clamp(Math.floor((tr.y - oy) / ch), 0, R), r1: clamp(Math.ceil((tr.y + tr.h - oy) / ch), 0, R) };
+  const c2 = document.createElement('canvas'); c2.width = C * S; c2.height = R * S;
+  const x2 = c2.getContext('2d', { willReadFrequently: true });
+  const font = p => `700 ${p}px Georgia, 'Times New Roman', serif`;
+  let px = tr.h * (PORT > 0.5 ? 0.34 : 0.24);
+  x2.font = font(px);
+  const w0 = x2.measureText(txt).width;
+  if (w0 > tr.w * 0.96) px *= tr.w * 0.96 / w0;
+  x2.setTransform(S / cw, 0, 0, S / ch, -ox * S / cw, -oy * S / ch);    // draw in screen pixels, land on the grid
+  x2.font = font(px); x2.textAlign = 'center'; x2.textBaseline = 'top'; x2.fillStyle = '#fff';
+  x2.fillText(txt, tr.x + tr.w / 2, tr.y);
+  const a = x2.getImageData(0, 0, C * S, R * S).data;
+  NM = new Float32Array(C * R);
+  const idx = []; let x0 = C, x1 = 0, y0 = R, y1 = 0;
+  for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) {
+    let sum = 0;
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) sum += a[(((y * S + j) * C * S) + x * S + i) * 4 + 3];
+    const v = sum / (S * S * 255);
+    if (v > 0.1) { const k = y * C + x; NM[k] = v; idx.push(k); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  }
+  NI = Int32Array.from(idx); NX0 = x0; NXW = Math.max(1, x1 - x0); NY0 = y0; NYH = Math.max(1, y1 - y0);
+  // message card (real text, so it stays crisp and readable) sits under the name
+  const top = (y1 >= y0 ? oy + (y1 + 1.6) * ch : tr.y + px * 1.2);
+  const fz = Math.max(14, Math.min(REEL ? 64 : 30, tr.w / d / 19));     // video frames are 1080 px wide: allow bigger text
+  Object.assign(card.style, { left: tr.x / d + 'px', width: tr.w / d + 'px', top: top / d + 'px', maxHeight: (tr.y + tr.h - top) / d + 'px', fontSize: fz + 'px' });
+  sigEl.textContent = GIFT.from ? '— ' + GIFT.from : '';
+  shownN = -1;
+}
+// pass 0 (before the glow): dim the text area and write the name at reduced strength, so its halo stays soft;
+// pass 1 (after the glow): the name itself at full brightness
+function giftLayer(time, pass) {
+  if (!NI) return;
+  const tk = ease((time - TXT_AT) / 2.2);
+  if (tk <= 0) return;
+  if (pass === 0) {
+    // dim whatever reaches into the text area so the words stay readable
+    const f = 1 - 0.9 * tk;
+    for (let y = TR.r0; y < TR.r1; y++) for (let x = TR.c0, k = y * C + x; x < TR.c1; x++, k++)
+      if (zb[k] !== 0) { lb[k] *= f; cr[k] *= f; cg[k] *= f; cb[k] *= f; }
+  }
+  const gk = pass === 0 ? 0.42 : 1;
+  // the name sweeps in from the left; light at the top, theme colour below
+  const a = (time - TXT_AT - 0.3) / 1.8;
+  for (let i = 0; i < NI.length; i++) {
+    const k = NI[i], v = clamp((a - (k % C - NX0) / NXW * 0.6) / 0.4);
+    if (v <= 0) continue;
+    const cov = NM[k] * v, yy = clamp((((k / C) | 0) - NY0) / NYH), br = (0.55 + 0.45 * v) * gk;
+    zb[k] = 1e6; lb[k] = Math.min(0.999, 0.12 + 0.88 * cov);
+    cr[k] = lerp(WHITE[0], TEXTC[0], yy) * br; cg[k] = lerp(WHITE[1], TEXTC[1], yy) * br; cb[k] = lerp(WHITE[2], TEXTC[2], yy) * br;
+  }
+}
+// message typed out letter by letter, then the signature; driven by time so recorded video is exact
+function updateCard(time) {
+  if (!PERSONAL) return;
+  const L = GIFT.msg.length;
+  const n = time < MSG_AT ? 0 : Math.min(L, Math.floor((time - MSG_AT) * CPS));
+  card.style.opacity = time < MSG_AT - 0.2 ? 0 : 1;
+  if (n !== shownN) { msgEl.textContent = GIFT.msg.slice(0, n) + (n > 0 && n < L ? '▌' : ''); shownN = n; }
+  sigEl.style.opacity = clamp((time - SIG_AT) / 1.2);
+}
+
 /* ---------- sparkles: pollen-like specks drifting up around open flowers ---------- */
 const SPARK_N = 36;
 function sparkles(time) {
@@ -518,8 +643,8 @@ function sparkles(time) {
       const cz = dx * fw[0] + dy * fw[1] + dz * fw[2];
       if (cz < 0.1) continue;
       const inv = 1 / cz;
-      const col = ((W / 2 + F * (dx * rt[0] + dy * rt[1] + dz * rt[2]) * inv - ox) / cw) | 0;
-      const row = ((H / 2 - F * (dx * up[0] + dy * up[1] + dz * up[2]) * inv - oy) / ch) | 0;
+      const col = ((CX + F * (dx * rt[0] + dy * rt[1] + dz * rt[2]) * inv - ox) / cw) | 0;
+      const row = ((CY - F * (dx * up[0] + dy * up[1] + dz * up[2]) * inv - oy) / ch) | 0;
       if (col < 0 || col >= C || row < 0 || row >= R) continue;
       const k = row * C + col;
       if (zb[k] > inv) continue;                       // hidden behind a petal
@@ -534,7 +659,10 @@ function frame(force) {
   const time = t0 === null ? 0 : (performance.now() - t0) / 1000;
   zb.fill(0);
   scene(time);
+  giftLayer(time, 0);
+  updateCard(time);
   glowField();
+  giftLayer(time, 1);
   sparkles(time);
   const bloom = bloomAt(time);
   const gain = (1.3 + 1.3 * ease(bloom)) * (0.85 + 0.15 * Math.sin(time * 1.7)) * (1 - 0.25 * PORT);   // glow breathes
@@ -554,7 +682,7 @@ function frame(force) {
       } else if (sA[k] > 0.1) {                        // sparkle: pale pink, fading
         const a = sA[k], al = Math.min(1, 0.35 + a);
         gi = SPK + (a > 0.7 ? 0 : a > 0.4 ? 1 : 2);
-        r = 255 * al; g = (190 + 50 * sZ[k]) * al; b = (200 + 40 * sZ[k]) * al;
+        r = SPARKC[0] * al; g = SPARKC[1] * (0.9 + 0.1 * sZ[k]) * al; b = SPARKC[2] * (0.94 + 0.06 * sZ[k]) * al;
       } else {                                         // halo around the flowers
         const I = m / 255 * gain;
         if (I < 0.07) continue;
@@ -590,21 +718,51 @@ function loop() {
   frame();
   const dt = performance.now() - a;
   slowAvg = slowAvg * 0.9 + dt * 0.1;
-  if (++slowN > 40 && slowAvg > 34 && quality > 0.45) { quality *= 0.8; slowN = 0; slowAvg = 0; resize(); }
+  if (!REEL && ++slowN > 40 && slowAvg > 34 && quality > 0.45) { quality *= 0.8; slowN = 0; slowAvg = 0; resize(); }
   requestAnimationFrame(loop);
 }
 document.addEventListener('visibilitychange', () => { slowN = 0; slowAvg = 0; });
 function start() {
-  if (still) { t0 = performance.now() - (BUD + OPEN + 1) * 1000; done = true; frame(); return; }
+  if (still) { t0 = performance.now() - FINAL * 1000; done = true; frame(); return; }
   if (!paused && t0 !== null) { t0 = performance.now(); return; }
   t0 = performance.now(); done = false; paused = false; requestAnimationFrame(loop);
 }
 addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') start(); });
 let rzT;
 new ResizeObserver(() => { clearTimeout(rzT); rzT = setTimeout(() => { resize(); if (done) frame(); }, 60); }).observe(cv);
-window.__lily = { frameAt: s => { paused = true; t0 = performance.now() - s * 1000; frame(); } };
+window.__lily = { frameAt: s => { paused = true; t0 = performance.now() - s * 1000; frame(); }, duration: FINAL + 2.5 };
+
+/* ---------- start screen "open your gift" + music ---------- */
+const I18N = {
+  ru: { gift: n => `${n}, тебе подарок 💌`, tap: '[ нажми, чтобы открыть ]' },
+  uz: { gift: n => `${n}, senga sovgʻa 💌`, tap: '[ ochish uchun bosing ]' }
+};
+function playMusic() {
+  // ?m=N plays music/N.mp3 (your own tracks); the tap on the start screen lets the browser start sound
+  const n = parseInt(GIFT.music, 10);
+  if (!(n >= 1 && n <= 9)) return;
+  const au = new Audio(`music/${n}.mp3`);
+  au.loop = true; au.volume = 0.75;
+  au.play().catch(() => {});
+}
+function showGate() {
+  gate.querySelector('.gt').textContent = I18N[GIFT.lang].gift(GIFT.to);
+  gate.querySelector('.tap').textContent = I18N[GIFT.lang].tap;
+  gate.style.display = 'flex';
+  let opened = false;
+  const open = () => {
+    if (opened) return; opened = true;
+    gate.classList.add('off'); setTimeout(() => { gate.style.display = 'none'; }, 750);
+    playMusic(); start();
+  };
+  gate.addEventListener('click', open);
+  gate.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  gate.focus();
+}
+
+setTheme(GIFT.theme);
 resize();
-start();
+if (PERSONAL && !REEL) showGate(); else start();
 }
 </script>
 </body>
