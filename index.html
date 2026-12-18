@@ -737,13 +737,81 @@ const I18N = {
   ru: { gift: n => `${n}, тебе подарок 💌`, tap: '[ нажми, чтобы открыть ]' },
   uz: { gift: n => `${n}, senga sovgʻa 💌`, tap: '[ ochish uchun bosing ]' }
 };
+/* ---------- music: ?m=N ----------
+   music/N.mp3 is played if it exists (your own track); otherwise a built-in melody N (1..3) is synthesised
+   right in the browser (no files, no copyright). Must start from the tap: browsers only allow sound after one. */
+let AC = null;
 function playMusic() {
-  // ?m=N plays music/N.mp3 (your own tracks); the tap on the start screen lets the browser start sound
   const n = parseInt(GIFT.music, 10);
   if (!(n >= 1 && n <= 9)) return;
-  const au = new Audio(`music/${n}.mp3`);
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (Ctx) { AC = new Ctx(); AC.resume(); }               // created inside the tap, so phones unlock it
+  let fallback = false;
+  const useSynth = () => { if (fallback) return; fallback = true; au.pause(); if (AC) synthMusic(AC, n); };
+  const au = new Audio();
   au.loop = true; au.volume = 0.75;
-  au.play().catch(() => {});
+  au.addEventListener('error', useSynth);
+  au.src = `music/${n}.mp3`;
+  au.play().catch(e => { if (e.name !== 'AbortError') useSynth(); });
+}
+function synthMusic(ac, n) {
+  const kind = (n - 1) % 3;                                // 0 music box, 1 dreamy pad, 2 soft piano
+  const master = ac.createGain();
+  master.gain.setValueAtTime(0, ac.currentTime);
+  master.gain.linearRampToValueAtTime(0.55, ac.currentTime + 2.5);   // fade in
+  master.connect(ac.destination);
+  // simple hall reverb from decaying noise
+  const len = Math.floor(ac.sampleRate * 3), ir = ac.createBuffer(2, len, ac.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
+  const rv = ac.createConvolver(); rv.buffer = ir;
+  const wet = ac.createGain(); wet.gain.value = kind === 1 ? 0.55 : 0.38;
+  rv.connect(wet).connect(master);
+  const bus = ac.createGain(); bus.gain.value = 0.8; bus.connect(master); bus.connect(rv);
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  function tone(m, t, dur, type, vol, att = 0.006, det = 0) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = hz(m); o.detune.value = det;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + att);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(bus); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function pad(ch, t, dur, vol) {
+    const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900; f.Q.value = 0.4; f.connect(bus);
+    for (const m of ch) for (const det of [-7, 7]) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'sawtooth'; o.frequency.value = hz(m); o.detune.value = det;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 1.4);
+      g.gain.setValueAtTime(vol, t + dur - 1.2);
+      g.gain.linearRampToValueAtTime(0.0001, t + dur + 0.6);
+      o.connect(g).connect(f); o.start(t); o.stop(t + dur + 0.7);
+    }
+  }
+  // gentle I-vi-IV-V loop (C - Am - F - G), eighth-note grid
+  const CH = [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]];
+  const MEL = [[76, 79, 76, 74, 72, 74, 76, 79], [76, 72, 69, 72, 76, 74, 72, 71], [72, 69, 65, 69, 72, 74, 72, 69], [71, 74, 79, 74, 71, 67, 71, 74]];
+  const beat = 60 / (kind === 1 ? 62 : kind === 0 ? 84 : 72), step8 = beat / 2;
+  let step = 0, next = ac.currentTime + 0.15;
+  function schedule(s, t) {
+    const bar = (s >> 3) % 4, i = s & 7, ch = CH[bar], round = (s >> 5) % 2;
+    if (kind === 0) {                                        // music box: bright tinkling melody + soft bass
+      tone(MEL[bar][i] + 12, t, 1.8, 'sine', 0.11, 0.003);
+      tone(MEL[bar][i] + 24, t, 0.7, 'triangle', 0.025, 0.002);
+      if (i === 0) tone(ch[0] - 12, t, beat * 4, 'sine', 0.13, 0.02);
+      if (i === 4) tone(ch[2] - 12, t, beat * 2, 'sine', 0.08, 0.02);
+    } else if (kind === 1) {                                 // dreamy: slow pad + sparse bells
+      if (i === 0) { pad(ch, t, beat * 4, 0.022); tone(ch[0] - 12, t, beat * 4, 'sine', 0.1, 0.4); }
+      if (i === 0 || i === 3 || (i === 6 && round)) tone(MEL[bar][i] + 12, t, 3, 'sine', 0.07, 0.01);
+    } else {                                                 // soft piano: arpeggio, melody on the second round
+      const arp = [0, 1, 2, 1, 2, 1, 0, 1][i];
+      tone(ch[arp] + 12, t, 1.4, 'triangle', 0.075, 0.004);
+      tone(ch[arp] + 12, t, 1.0, 'sine', 0.05, 0.004, 4);
+      if (i === 0 || i === 4) tone(ch[0] - 12, t, beat * 2.2, 'triangle', 0.1, 0.01);
+      if (round && (i % 2 === 0)) tone(MEL[bar][i], t, 1.6, 'sine', 0.06, 0.01);
+    }
+  }
+  setInterval(() => { while (next < ac.currentTime + 0.4) { schedule(step++, next); next += step8; } }, 80);
 }
 function showGate() {
   gate.querySelector('.gt').textContent = I18N[GIFT.lang].gift(GIFT.to);
